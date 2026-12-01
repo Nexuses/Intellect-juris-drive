@@ -621,3 +621,163 @@ export async function deleteAllForOwner(ownerId: string) {
     return key ? [key] : [];
   }));
 }
+
+export type ZipFileEntry = {
+  id: string;
+  ownerId: string;
+  name: string;
+  folder: string;
+  storageKey: string;
+};
+
+export type ZipDownloadContents = {
+  files: ZipFileEntry[];
+  /** Folder paths to keep empty folders visible in the ZIP. */
+  folderPaths: string[];
+};
+
+function toZipFileEntry(
+  doc: ItemDoc,
+  folderPath: (parentId: ObjectId | null) => string,
+): ZipFileEntry | null {
+  const storageKey = objectKey(doc);
+  if (!storageKey) return null;
+  return {
+    id: doc._id.toHexString(),
+    ownerId: doc.ownerId.toHexString(),
+    name: doc.name,
+    folder: folderPath(doc.parentId),
+    storageKey,
+  };
+}
+
+/** Collects every item under the given folders (including the folders themselves). */
+async function collectDescendantIds(folderIds: ObjectId[], owner?: ObjectId | null) {
+  const col = await items();
+  const roots = await col
+    .find({
+      _id: { $in: folderIds },
+      type: "folder",
+      ...(owner ? { ownerId: owner } : {}),
+    })
+    .toArray();
+  if (roots.length === 0) {
+    return { folders: [] as ItemDoc[], files: [] as ItemDoc[], owners: [] as ObjectId[] };
+  }
+
+  const owners = [...new Map(roots.map((doc) => [doc.ownerId.toHexString(), doc.ownerId])).values()];
+  const folders = [...roots];
+  const files: ItemDoc[] = [];
+  let frontier = roots.map((doc) => doc._id);
+
+  while (frontier.length > 0) {
+    const children = await col
+      .find({ ownerId: { $in: owners }, parentId: { $in: frontier } })
+      .toArray();
+    frontier = [];
+    for (const child of children) {
+      if (child.type === "folder") {
+        folders.push(child);
+        frontier.push(child._id);
+      } else {
+        files.push(child);
+      }
+    }
+  }
+
+  return { folders, files, owners };
+}
+
+/**
+ * Files (and folder paths) for a ZIP download.
+ * - `ids`: specific files
+ * - `folderIds`: whole folders, including nested files/folders
+ * - otherwise every file for `ownerId` (or the workspace when `ownerId` is null)
+ */
+export async function listZipDownloadContents(options: {
+  ids?: string[];
+  folderIds?: string[];
+  ownerId?: string | null;
+}): Promise<ZipDownloadContents> {
+  const fileIds = (options.ids ?? [])
+    .map((id) => toObjectId(id))
+    .filter((id): id is ObjectId => Boolean(id));
+  const folderIds = (options.folderIds ?? [])
+    .map((id) => toObjectId(id))
+    .filter((id): id is ObjectId => Boolean(id));
+
+  const selecting = Boolean(options.ids || options.folderIds);
+  if (selecting && fileIds.length === 0 && folderIds.length === 0) {
+    return { files: [], folderPaths: [] };
+  }
+
+  const owner =
+    options.ownerId === undefined || options.ownerId === null
+      ? null
+      : toObjectId(options.ownerId);
+  if (options.ownerId !== undefined && options.ownerId !== null && !owner) {
+    return { files: [], folderPaths: [] };
+  }
+
+  const col = await items();
+  const fileDocs: ItemDoc[] = [];
+  const selectedFolders: ItemDoc[] = [];
+
+  if (folderIds.length > 0) {
+    const descended = await collectDescendantIds(folderIds, owner);
+    fileDocs.push(...descended.files);
+    selectedFolders.push(...descended.folders);
+  }
+
+  if (fileIds.length > 0) {
+    const selectedFiles = await col
+      .find({
+        _id: { $in: fileIds },
+        type: "file",
+        ...(owner ? { ownerId: owner } : {}),
+      })
+      .toArray();
+    fileDocs.push(...selectedFiles);
+  }
+
+  if (!selecting) {
+    const filter: Record<string, unknown> = { type: "file" };
+    if (owner) filter.ownerId = owner;
+    const docs = await col.find(filter).toArray();
+    fileDocs.push(...docs);
+  }
+
+  if (fileDocs.length === 0 && selectedFolders.length === 0) {
+    return { files: [], folderPaths: [] };
+  }
+
+  const ownerIds = [
+    ...new Set(
+      [...fileDocs, ...selectedFolders].map((doc) => doc.ownerId.toHexString()),
+    ),
+  ].map((id) => new ObjectId(id));
+
+  const allFolders = await col.find({ ownerId: { $in: ownerIds }, type: "folder" }).toArray();
+  const folderPath = folderPathResolver([...fileDocs, ...allFolders]);
+
+  const seenFiles = new Set<string>();
+  const files: ZipFileEntry[] = [];
+  for (const doc of fileDocs) {
+    const id = doc._id.toHexString();
+    if (seenFiles.has(id)) continue;
+    seenFiles.add(id);
+    const entry = toZipFileEntry(doc, folderPath);
+    if (entry) files.push(entry);
+  }
+
+  const folderPaths = [
+    ...new Set(
+      (selectedFolders.length > 0 ? selectedFolders : []).map((doc) => {
+        const parent = folderPath(doc.parentId);
+        return parent === "Drive" ? doc.name : `${parent} / ${doc.name}`;
+      }),
+    ),
+  ];
+
+  return { files, folderPaths };
+}

@@ -6,6 +6,7 @@ import { getWorkspaceUsage } from "@/app/lib/drive";
 import { formatModified, formatSize } from "@/app/lib/file-kind";
 import { getFileManagementRows } from "@/app/lib/file-management";
 import { listUsers } from "@/app/lib/users";
+import { DownloadZipButton } from "@/app/ui/download-zip-button";
 import { UserAvatar } from "@/app/ui/user-avatar";
 
 export const metadata: Metadata = { title: "File Management | Intellect Juris" };
@@ -34,10 +35,21 @@ export default async function AdminFileManagementPage() {
 
   return (
     <div>
-      <h1 className="text-[22px] font-normal">File Management</h1>
-      <p className="mt-1 text-sm text-ink/60">
-        Open a user to browse their folders and the files inside them.
-      </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="text-[22px] font-normal">File Management</h1>
+          <p className="mt-1 text-sm text-ink/60">
+            Open a user to browse their folders and the files inside them.
+          </p>
+        </div>
+        {usage.totals.files > 0 && (
+          <DownloadZipButton
+            body={{ all: true }}
+            label={`Download all (${usage.totals.files})`}
+            pendingLabel="Preparing ZIP..."
+          />
+        )}
+      </div>
 
       {cards.length === 0 ? (
         <div className="mt-6 rounded-2xl border border-dashed border-sand px-6 py-16 text-center">

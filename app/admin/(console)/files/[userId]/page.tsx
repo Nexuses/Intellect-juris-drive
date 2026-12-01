@@ -1,14 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronRightIcon, FolderIcon } from "@/app/dashboard/ui/icons";
+import { ChevronRightIcon } from "@/app/dashboard/ui/icons";
 import { requireAdmin } from "@/app/lib/dal";
 import { listFolders, type FolderNode } from "@/app/lib/drive";
-import { formatModified, formatSize } from "@/app/lib/file-kind";
+import { formatSize } from "@/app/lib/file-kind";
 import { getFileManagementRows } from "@/app/lib/file-management";
 import { findUserById } from "@/app/lib/users";
+import { DownloadZipButton } from "@/app/ui/download-zip-button";
 import { FileManager, type ManagedFileRow } from "@/app/ui/file-manager";
 import { UserAvatar } from "@/app/ui/user-avatar";
+import { FolderGrid } from "./folder-grid";
 
 export const metadata: Metadata = { title: "File Management | Intellect Juris" };
 
@@ -108,56 +110,52 @@ export default async function AdminUserFilesPage({ params, searchParams }: PageP
         ))}
       </nav>
 
-      <div className="mt-4 flex items-center gap-3">
-        <UserAvatar name={user.name} size={44} />
-        <div className="min-w-0">
-          <h1 className="truncate text-[22px] font-normal">
-            {trail.length > 0 ? trail[trail.length - 1].name : user.name}
-          </h1>
-          <p className="truncate text-sm text-ink/60">
-            {trail.length > 0
-              ? `${user.name} · ${folderFiles.length} ${folderFiles.length === 1 ? "file" : "files"} here`
-              : `${user.email} · ${folders.length} ${folders.length === 1 ? "folder" : "folders"} · ${files.length} ${files.length === 1 ? "file" : "files"} · ${formatSize(totalBytes)}`}
-          </p>
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <UserAvatar name={user.name} size={44} />
+          <div className="min-w-0">
+            <h1 className="truncate text-[22px] font-normal">
+              {trail.length > 0 ? trail[trail.length - 1].name : user.name}
+            </h1>
+            <p className="truncate text-sm text-ink/60">
+              {trail.length > 0
+                ? `${user.name} · ${folderFiles.length} ${folderFiles.length === 1 ? "file" : "files"} here`
+                : `${user.email} · ${folders.length} ${folders.length === 1 ? "folder" : "folders"} · ${files.length} ${files.length === 1 ? "file" : "files"} · ${formatSize(totalBytes)}`}
+            </p>
+          </div>
         </div>
+        {files.length > 0 && (
+          <DownloadZipButton
+            body={{ ownerId: user.id }}
+            label={`Download all (${files.length})`}
+            pendingLabel="Preparing ZIP..."
+          />
+        )}
       </div>
 
       <section className="mt-6">
         <h2 className="text-sm font-medium text-ink/70">
           {trail.length > 0 ? "Folders inside" : "Folders"}
         </h2>
-        {subfolders.length === 0 ? (
-          <p className="mt-2 text-sm text-ink/50">
-            {trail.length > 0 ? "No folders inside this folder." : `${user.name} hasn't created any folders yet.`}
-          </p>
-        ) : (
-          <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {subfolders.map((node) => {
-              const total = totals.get(node.id) ?? { files: 0, bytes: 0 };
-              const inner = children.get(node.id)?.length ?? 0;
-              return (
-                <li key={node.id}>
-                  <Link
-                    href={`${userHref}?folder=${node.id}`}
-                    className="group flex items-center gap-3 rounded-xl border border-sand bg-white px-4 py-3 transition hover:-translate-y-0.5 hover:border-gold/60 hover:bg-cream focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
-                  >
-                    <FolderIcon className="h-8 w-8 shrink-0 text-gold" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-ink group-hover:text-gold">{node.name}</p>
-                      <p className="truncate text-xs text-ink/55" suppressHydrationWarning>
-                        {total.files} {total.files === 1 ? "file" : "files"}
-                        {inner > 0 ? ` · ${inner} ${inner === 1 ? "folder" : "folders"}` : ""} · {formatSize(total.bytes)}
-                        {" · "}
-                        {formatModified(node.updatedAt)}
-                      </p>
-                    </div>
-                    <ChevronRightIcon className="h-5 w-5 shrink-0 text-ink/30 transition group-hover:text-gold" />
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <FolderGrid
+          emptyLabel={
+            trail.length > 0
+              ? "No folders inside this folder."
+              : `${user.name} hasn't created any folders yet.`
+          }
+          folders={subfolders.map((node) => {
+            const total = totals.get(node.id) ?? { files: 0, bytes: 0 };
+            return {
+              id: node.id,
+              name: node.name,
+              href: `${userHref}?folder=${node.id}`,
+              files: total.files,
+              folders: children.get(node.id)?.length ?? 0,
+              bytes: total.bytes,
+              updatedAt: node.updatedAt,
+            };
+          })}
+        />
       </section>
 
       {(trail.length > 0 || folderFiles.length > 0) && (

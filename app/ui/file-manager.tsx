@@ -22,6 +22,7 @@ import {
   officeViewerUrl,
   type FileKind,
 } from "@/app/lib/file-kind";
+import { downloadFilesZip } from "./download-zip-button";
 import { FileComments } from "./file-comments";
 import { Modal } from "./modal";
 
@@ -106,6 +107,7 @@ export function FileManager({
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [notice, setNotice] = useState<string>();
+  const [zipPending, setZipPending] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -176,6 +178,35 @@ export function FileManager({
     link.href = `/api/files/${file.id}?download`;
     link.download = file.name;
     link.click();
+  }
+
+  async function downloadSelected(ids: string[]) {
+    if (ids.length === 0 || zipPending) return;
+
+    // A single file downloads as-is; only multiple files are packed into a ZIP.
+    if (ids.length === 1) {
+      const file = files.find((row) => row.id === ids[0]);
+      if (!file) {
+        flash("That file is no longer available.");
+        return;
+      }
+      download(file);
+      return;
+    }
+
+    setZipPending(true);
+    try {
+      const result = await downloadFilesZip({ ids });
+      flash(
+        result.skipped > 0
+          ? `Downloaded ${result.included} files (${result.skipped} skipped).`
+          : `Downloaded ${result.included} files as ZIP.`,
+      );
+    } catch (error) {
+      flash(error instanceof Error ? error.message : "Couldn't download the ZIP file.");
+    } finally {
+      setZipPending(false);
+    }
   }
 
   function folderCell(file: ManagedFileRow) {
@@ -311,6 +342,19 @@ export function FileManager({
             <span className="text-sm font-medium text-ink">{selected.size} selected</span>
             <button
               type="button"
+              onClick={() => void downloadSelected([...selected])}
+              disabled={zipPending}
+              className="inline-flex h-9 items-center gap-2 rounded-full border border-sand bg-white px-4 text-sm font-medium text-ink transition hover:border-gold hover:bg-sand disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <DownloadIcon className="h-4 w-4" />
+              {zipPending
+                ? "Preparing ZIP..."
+                : selected.size === 1
+                  ? "Download"
+                  : "Download ZIP"}
+            </button>
+            <button
+              type="button"
               onClick={() => setDialog({ kind: "delete", files: selectedFiles })}
               className="inline-flex h-9 items-center gap-2 rounded-full bg-[#8c3a32] px-4 text-sm font-medium text-white transition hover:bg-[#6e2c26]"
             >
@@ -326,12 +370,29 @@ export function FileManager({
             </button>
           </div>
         ) : (
-          <p className="text-sm text-ink/60">
-            {filtered.length === files.length
-              ? `${files.length} ${files.length === 1 ? "file" : "files"}`
-              : `${filtered.length} of ${files.length} files`}{" "}
-            · {formatSize(totalBytes)}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-ink/60">
+              {filtered.length === files.length
+                ? `${files.length} ${files.length === 1 ? "file" : "files"}`
+                : `${filtered.length} of ${files.length} files`}{" "}
+              · {formatSize(totalBytes)}
+            </p>
+            {files.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void downloadSelected(files.map((file) => file.id))}
+                disabled={zipPending}
+                className="inline-flex h-9 items-center gap-2 rounded-full border border-sand bg-white px-4 text-sm font-medium text-ink transition hover:border-gold hover:bg-sand disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <DownloadIcon className="h-4 w-4" />
+                {zipPending
+                  ? "Preparing ZIP..."
+                  : files.length === 1
+                    ? "Download"
+                    : "Download all as ZIP"}
+              </button>
+            )}
+          </div>
         )}
         {notice && (
           <p role="status" className="rounded-full bg-ink px-3 py-1 text-xs text-cream">
